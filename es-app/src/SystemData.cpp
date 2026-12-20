@@ -670,7 +670,7 @@ bool SystemData::populateFolder(FileData* folder)
         if (std::find(mEnvData->mSearchExtensions.cbegin(), mEnvData->mSearchExtensions.cend(),
                       extension) != mEnvData->mSearchExtensions.cend() &&
             !(isDirectory && extension == ".")) {
-            FileData* newGame {new FileData(GAME, filePath, mEnvData, this)};
+            FileData* newGame {new FileData(GAME, filePath, mEnvData, this, true, isDirectory)};
 
             if (newGame->metadata.get("name") == "") {
                 LOG(LogWarning) << "Skipped \"" << filePath << "\" as it has no filename";

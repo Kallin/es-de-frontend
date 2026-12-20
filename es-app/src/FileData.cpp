@@ -37,7 +37,9 @@
 FileData::FileData(FileType type,
                    const std::string& path,
                    SystemEnvironmentData* envData,
-                   SystemData* system)
+                   SystemData* system,
+                   bool initMetadataName,
+                   std::optional<bool> knownIsDirectory)
     : metadata {type == GAME ? GAME_METADATA : FOLDER_METADATA}
     , mSourceFileData {nullptr}
     , mParent {nullptr}
@@ -51,23 +53,49 @@ FileData::FileData(FileType type,
     , mUpdateChildrenMostPlayed {false}
     , mDeletionFlag {false}
     , mNoLoad {false}
+    , mDisplayNameCached {false}
 {
-    // Metadata needs at least a name field (since that's what getName() will return).
-    if ((system->hasPlatformId(PlatformIds::ARCADE) ||
-         system->hasPlatformId(PlatformIds::SNK_NEO_GEO)) &&
+    if (type == FOLDER && !knownIsDirectory.has_value())
+        knownIsDirectory = true;
+
+    if (knownIsDirectory.has_value()) {
+        mDisplayName = *knownIsDirectory ? Utils::FileSystem::getFileName(mPath) :
+                                           Utils::FileSystem::stripExtension(mPath);
+        mDisplayNameCached = true;
+    }
+
+    // Metadata needs at least a name field unless the caller is about to populate metadata
+    // directly from gamelist.xml or clone it from a source FileData entry.
+    if (initMetadataName)
+        populateDefaultMetadataName();
+
+    mSystemName = system->getName();
+    metadata.resetChangedFlag();
+}
+
+std::string FileData::getDisplayName() const
+{
+    if (mSourceFileData != nullptr && mSourceFileData != this)
+        return mSourceFileData->getDisplayName();
+
+    if (!mDisplayNameCached) {
+        mDisplayName = Utils::FileSystem::getStem(mPath);
+        mDisplayNameCached = true;
+    }
+    return mDisplayName;
+}
+
+void FileData::populateDefaultMetadataName()
+{
+    if ((mSystem->hasPlatformId(PlatformIds::ARCADE) ||
+         mSystem->hasPlatformId(PlatformIds::SNK_NEO_GEO)) &&
         metadata.getType() != FOLDER_METADATA) {
         // If it's a MAME or Neo Geo game, expand the game name accordingly.
         metadata.set("name", MameNames::getInstance().getCleanName(getCleanName()));
     }
     else {
-        if (metadata.getType() == FOLDER_METADATA && Utils::FileSystem::isHidden(mPath))
-            metadata.set("name", Utils::FileSystem::getFileName(mPath));
-        else
-            metadata.set("name", getDisplayName());
+        metadata.set("name", getDisplayName());
     }
-
-    mSystemName = system->getName();
-    metadata.resetChangedFlag();
 }
 
 FileData::~FileData()
@@ -567,18 +595,24 @@ std::vector<FileData*> FileData::getScrapeFilesRecursive(bool includeFolders,
 
 const bool FileData::isArcadeAsset() const
 {
-    const std::string& stem {Utils::FileSystem::getStem(mPath)};
-    return ((mSystem && (mSystem->hasPlatformId(PlatformIds::ARCADE) ||
-                         mSystem->hasPlatformId(PlatformIds::SNK_NEO_GEO))) &&
-            (MameNames::getInstance().isBios(stem) || MameNames::getInstance().isDevice(stem)));
+    if (!mSystem || (!mSystem->hasPlatformId(PlatformIds::ARCADE) &&
+                     !mSystem->hasPlatformId(PlatformIds::SNK_NEO_GEO)))
+        return false;
+
+    const std::string stem {mDisplayNameCached ? mDisplayName :
+                                                 Utils::FileSystem::stripExtension(mPath)};
+    return (MameNames::getInstance().isBios(stem) || MameNames::getInstance().isDevice(stem));
 }
 
 const bool FileData::isArcadeGame() const
 {
-    const std::string& stem {Utils::FileSystem::getStem(mPath)};
-    return ((mSystem && (mSystem->hasPlatformId(PlatformIds::ARCADE) ||
-                         mSystem->hasPlatformId(PlatformIds::SNK_NEO_GEO))) &&
-            (!MameNames::getInstance().isBios(stem) && !MameNames::getInstance().isDevice(stem)));
+    if (!mSystem || (!mSystem->hasPlatformId(PlatformIds::ARCADE) &&
+                     !mSystem->hasPlatformId(PlatformIds::SNK_NEO_GEO)))
+        return false;
+
+    const std::string stem {mDisplayNameCached ? mDisplayName :
+                                                 Utils::FileSystem::stripExtension(mPath)};
+    return (!MameNames::getInstance().isBios(stem) && !MameNames::getInstance().isDevice(stem));
 }
 
 void FileData::addChild(FileData* file)
@@ -2766,7 +2800,8 @@ CollectionFileData::CollectionFileData(FileData* file, SystemData* system)
     : FileData(file->getSourceFileData()->getType(),
                file->getSourceFileData()->getPath(),
                file->getSourceFileData()->getSystemEnvData(),
-               system)
+               system,
+               false)
 {
     // We use this constructor to create a clone of the filedata, and change its system.
     mSourceFileData = file->getSourceFileData();

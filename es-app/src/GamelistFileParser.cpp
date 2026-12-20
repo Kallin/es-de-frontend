@@ -19,12 +19,16 @@
 
 namespace GamelistFileParser
 {
-    FileData* findOrCreateFile(SystemData* system, const std::string& path, FileType type)
+    FileData* findOrCreateFile(SystemData* system,
+                               const std::string& path,
+                               FileType type,
+                               bool initMetadataName = true)
     {
         // First, verify that path is within the system's root folder.
         FileData* root {system->getRootFolder()};
         bool contains {false};
-        std::string relative {Utils::FileSystem::removeCommonPath(path, root->getPath(), contains)};
+        std::string relative {
+            Utils::FileSystem::removeCommonPathKnownDirectory(path, root->getPath(), contains)};
 
         if (!contains) {
             LOG(LogError) << "Path \"" << path << "\" is outside system path \""
@@ -96,7 +100,8 @@ namespace GamelistFileParser
                     return nullptr;
                 }
 
-                FileData* file {new FileData(type, path, system->getSystemEnvData(), system)};
+                FileData* file {
+                    new FileData(type, path, system->getSystemEnvData(), system, initMetadataName)};
 
                 // Skipping arcade assets from gamelist.
                 if (!file->isArcadeAsset())
@@ -239,7 +244,7 @@ namespace GamelistFileParser
             FileType type {typeList[i]};
             for (pugi::xml_node fileNode {root.child(tag.c_str())}; fileNode;
                  fileNode = fileNode.next_sibling(tag.c_str())) {
-                const std::string& path {Utils::FileSystem::resolveRelativePath(
+                const std::string& path {Utils::FileSystem::resolveRelativePathKnownDirectory(
                     fileNode.child("path").text().get(), relativeTo, false)};
 
                 if (!trustGamelist && !Utils::FileSystem::exists(path)) {
@@ -254,16 +259,21 @@ namespace GamelistFileParser
                 }
 
                 // Skip hidden files, check both the file itself and the directory in which
-                // it is located.
-                if (!showHiddenFiles &&
-                    (Utils::FileSystem::isHidden(path) ||
-                     Utils::FileSystem::isHidden(Utils::FileSystem::getParent(path)))) {
+                // it is located. When ParseGamelistOnly is enabled, check dot-prefixes lexically
+                // to avoid per-entry Windows GetFileAttributesW() round-trips on network shares.
+                const bool isHiddenEntry {
+                    trustGamelist ?
+                        (Utils::FileSystem::hasDotFileName(path) ||
+                         Utils::FileSystem::hasDotFileName(Utils::FileSystem::getParent(path))) :
+                        (Utils::FileSystem::isHidden(path) ||
+                         Utils::FileSystem::isHidden(Utils::FileSystem::getParent(path)))};
+                if (!showHiddenFiles && isHiddenEntry) {
                     LOG(LogDebug) << "GamelistFileParser::parseGamelist(): Skipping hidden file \""
                                   << path << "\"";
                     continue;
                 }
 
-                FileData* file {findOrCreateFile(system, path, type)};
+                FileData* file {findOrCreateFile(system, path, type, !trustGamelist)};
 
                 if (file != nullptr && file->getNoLoad())
                     continue;
@@ -300,8 +310,12 @@ namespace GamelistFileParser
                     }
 
                     // Make sure a name gets set if one doesn't exist.
-                    if (file->metadata.get("name").empty())
-                        file->metadata.set("name", defaultName);
+                    if (file->metadata.get("name").empty()) {
+                        if (!defaultName.empty())
+                            file->metadata.set("name", defaultName);
+                        else
+                            file->populateDefaultMetadataName();
+                    }
 
                     file->metadata.resetChangedFlag();
                 }

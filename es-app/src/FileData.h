@@ -18,6 +18,7 @@
 #include "utils/StringUtil.h"
 
 #include <functional>
+#include <optional>
 #include <unordered_map>
 
 enum FileType {
@@ -33,14 +34,17 @@ public:
     FileData(FileType type,
              const std::string& path,
              SystemEnvironmentData* envData,
-             SystemData* system);
+             SystemData* system,
+             bool initMetadataName = true,
+             std::optional<bool> knownIsDirectory = std::nullopt);
 
     virtual ~FileData();
 
     const std::string& getName() { return metadata.get("name"); }
     const std::string& getSortName();
     // Returns our best guess at the "real" name for this file.
-    std::string getDisplayName() const { return Utils::FileSystem::getStem(mPath); }
+    std::string getDisplayName() const;
+    void populateDefaultMetadataName();
     std::string getCleanName() const
     {
         return Utils::String::removeParenthesis(this->getDisplayName());
@@ -189,6 +193,8 @@ private:
     // Used for flagging a game for deletion from its gamelist.xml file.
     bool mDeletionFlag;
     bool mNoLoad;
+    mutable std::string mDisplayName;
+    mutable bool mDisplayNameCached;
 };
 
 class CollectionFileData : public FileData
