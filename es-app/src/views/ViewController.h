@@ -41,17 +41,14 @@ public:
     void invalidAlternativeEmulatorDialog();
     void updateAvailableDialog();
 
-    // Try to completely populate the GamelistView map.
-    // Caches things so there's no pauses during transitions.
+    // Initialize the system view, filter indices and any startup gamelist view.
+    // Remaining gamelist views are created on demand when entered.
     void preload();
 
     // If a basic view detected a metadata change, it can request to recreate
     // the current gamelist view (as it may change to be detailed).
     void reloadGamelistView(GamelistView* gamelist, bool reloadTheme = false);
-    void reloadGamelistView(SystemData* system, bool reloadTheme = false)
-    {
-        reloadGamelistView(getGamelistView(system).get(), reloadTheme);
-    }
+    void reloadGamelistView(SystemData* system, bool reloadTheme = false);
     // Reload everything with a theme, used when the "Theme" setting changes.
     void reloadAll();
 

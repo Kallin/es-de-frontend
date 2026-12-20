@@ -33,6 +33,7 @@
 #include "guis/GuiMenu.h"
 #include "guis/GuiTextEditKeyboardPopup.h"
 #include "guis/GuiTextEditPopup.h"
+#include "utils/FileSystemUtil.h"
 #include "utils/LocalizationUtil.h"
 #include "views/GamelistView.h"
 #include "views/SystemView.h"
@@ -40,6 +41,8 @@
 #if defined(__ANDROID__)
 #include "utils/PlatformUtilAndroid.h"
 #endif
+
+#include <unordered_map>
 
 ViewController::ViewController() noexcept
     : mRenderer {Renderer::getInstance()}
@@ -1096,6 +1099,60 @@ void ViewController::removeGamelistView(SystemData* system)
     }
 }
 
+namespace
+{
+    const char* getMediaSubdirectoryForType(const std::string& mediaType)
+    {
+        if (mediaType == "miximage")
+            return "miximages";
+        if (mediaType == "marquee")
+            return "marquees";
+        if (mediaType == "screenshot")
+            return "screenshots";
+        if (mediaType == "titlescreen")
+            return "titlescreens";
+        if (mediaType == "cover")
+            return "covers";
+        if (mediaType == "backcover")
+            return "backcovers";
+        if (mediaType == "3dbox")
+            return "3dboxes";
+        if (mediaType == "physicalmedia")
+            return "physicalmedia";
+        if (mediaType == "fanart")
+            return "fanart";
+        if (mediaType == "video")
+            return "videos";
+        return nullptr;
+    }
+
+    bool fileHasMediaForType(const FileData* file, const std::string& mediaType)
+    {
+        if (mediaType == "miximage")
+            return !file->getMiximagePath().empty();
+        if (mediaType == "marquee")
+            return !file->getMarqueePath().empty();
+        if (mediaType == "screenshot")
+            return !file->getScreenshotPath().empty();
+        if (mediaType == "titlescreen")
+            return !file->getTitleScreenPath().empty();
+        if (mediaType == "cover")
+            return !file->getCoverPath().empty();
+        if (mediaType == "backcover")
+            return !file->getBackCoverPath().empty();
+        if (mediaType == "3dbox")
+            return !file->get3DBoxPath().empty();
+        if (mediaType == "physicalmedia")
+            return !file->getPhysicalMediaPath().empty();
+        if (mediaType == "fanart")
+            return !file->getFanArtPath().empty();
+        if (mediaType == "video")
+            return !file->getVideoPath().empty();
+        return false;
+    }
+
+} // namespace
+
 std::shared_ptr<GamelistView> ViewController::getGamelistView(SystemData* system)
 {
     // If we have already created an entry for this system, then return that one.
@@ -1116,12 +1173,25 @@ std::shared_ptr<GamelistView> ViewController::getGamelistView(SystemData* system
 
             const std::vector<FileData*> files {
                 system->getRootFolder()->getFilesRecursive(GAME | FOLDER)};
+            const std::string mediaDirectory {FileData::getMediaDirectory()};
+            std::unordered_map<std::string, bool> mediaSubdirCache;
+
+            auto hasMediaSubdir = [&](const std::string& systemName, const char* subdir) {
+                const std::string key {systemName + "/" + subdir};
+                auto cacheIt = mediaSubdirCache.find(key);
+                if (cacheIt != mediaSubdirCache.cend())
+                    return cacheIt->second;
+                const bool dirExists {Utils::FileSystem::isDirectory(mediaDirectory + key)};
+                mediaSubdirCache.emplace(key, dirExists);
+                return dirExists;
+            };
 
             if (overrides.find(ThemeTriggers::TriggerType::NO_VIDEOS) != overrides.end()) {
                 noVideosTriggerType = ThemeTriggers::TriggerType::NO_VIDEOS;
 
-                for (auto it = files.cbegin(); it != files.cend(); ++it) {
-                    if (!(*it)->getVideoPath().empty()) {
+                for (const FileData* file : files) {
+                    if (hasMediaSubdir(file->getSystemName(), "videos") &&
+                        !file->getVideoPath().empty()) {
                         noVideosTriggerType = ThemeTriggers::TriggerType::NONE;
                         break;
                     }
@@ -1130,73 +1200,24 @@ std::shared_ptr<GamelistView> ViewController::getGamelistView(SystemData* system
 
             if (overrides.find(ThemeTriggers::TriggerType::NO_MEDIA) != overrides.end()) {
                 noMediaTriggerType = ThemeTriggers::TriggerType::NO_MEDIA;
+                const auto& mediaTypes = overrides.at(ThemeTriggers::TriggerType::NO_MEDIA).second;
 
-                for (auto imageType : overrides.at(ThemeTriggers::TriggerType::NO_MEDIA).second) {
-                    for (auto it = files.cbegin(); it != files.cend(); ++it) {
-                        if (imageType == "miximage") {
-                            if (!(*it)->getMiximagePath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
-                        }
-                        else if (imageType == "marquee") {
-                            if (!(*it)->getMarqueePath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
-                        }
-                        else if (imageType == "screenshot") {
-                            if (!(*it)->getScreenshotPath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
-                        }
-                        else if (imageType == "titlescreen") {
-                            if (!(*it)->getTitleScreenPath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
-                        }
-                        else if (imageType == "cover") {
-                            if (!(*it)->getCoverPath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
-                        }
-                        else if (imageType == "backcover") {
-                            if (!(*it)->getBackCoverPath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
-                        }
-                        else if (imageType == "3dbox") {
-                            if (!(*it)->get3DBoxPath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
-                        }
-                        else if (imageType == "physicalmedia") {
-                            if (!(*it)->getPhysicalMediaPath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
-                        }
-                        else if (imageType == "fanart") {
-                            if (!(*it)->getFanArtPath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
-                        }
-                        else if (imageType == "video") {
-                            if (!(*it)->getVideoPath().empty()) {
-                                noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
-                                goto BREAK;
-                            }
+                for (const FileData* file : files) {
+                    bool foundMedia {false};
+                    for (const std::string& imageType : mediaTypes) {
+                        const char* subdir {getMediaSubdirectoryForType(imageType)};
+                        if (subdir != nullptr && hasMediaSubdir(file->getSystemName(), subdir) &&
+                            fileHasMediaForType(file, imageType)) {
+                            noMediaTriggerType = ThemeTriggers::TriggerType::NONE;
+                            foundMedia = true;
+                            break;
                         }
                     }
+                    if (foundMedia)
+                        break;
                 }
             }
-        BREAK:
+
             // noMedia takes precedence over the noVideos trigger.
             if (noMediaTriggerType == ThemeTriggers::TriggerType::NO_MEDIA)
                 system->loadTheme(noMediaTriggerType);
@@ -1394,6 +1415,25 @@ void ViewController::preload()
         getSystemListView();
 
     const bool splashScreen {Settings::getInstance()->getBool("SplashScreen")};
+    SystemData* startupGamelistSystem {nullptr};
+    if (!SystemData::sSystemVector.empty() &&
+        Settings::getInstance()->getString("StartupView") == "gamelist") {
+        const std::string requestedSystem {Settings::getInstance()->getString("StartupSystem")};
+        if (requestedSystem.empty()) {
+            startupGamelistSystem = SystemData::sSystemVector.front();
+        }
+        else {
+            for (SystemData* system : SystemData::sSystemVector) {
+                if (system->getName() == requestedSystem) {
+                    startupGamelistSystem = system;
+                    break;
+                }
+            }
+            if (startupGamelistSystem == nullptr)
+                startupGamelistSystem = SystemData::sSystemVector.front();
+        }
+    }
+
     float loadedSystems {0.0f};
     unsigned int lastTime {0};
     unsigned int accumulator {0};
@@ -1418,9 +1458,6 @@ void ViewController::preload()
 #endif
         };
 
-        const std::string entryType {(*it)->isCustomCollection() ? "custom collection" : "system"};
-        LOG(LogDebug) << "ViewController::preload(): Populating gamelist for " << entryType << " \""
-                      << (*it)->getName() << "\"";
         if (splashScreen) {
             const unsigned int curTime {SDL_GetTicks()};
             accumulator += curTime - lastTime;
@@ -1437,7 +1474,13 @@ void ViewController::preload()
             }
         }
         (*it)->getIndex()->resetFilters();
-        getGamelistView(*it)->preloadGamelist();
+        if (*it == startupGamelistSystem) {
+            const std::string entryType {(*it)->isCustomCollection() ? "custom collection" :
+                                                                       "system"};
+            LOG(LogDebug) << "ViewController::preload(): Populating startup gamelist for "
+                          << entryType << " \"" << (*it)->getName() << "\"";
+            getGamelistView(*it)->preloadGamelist();
+        }
     }
 
     if (splashScreen && SystemData::sSystemVector.size() > 0)
@@ -1521,6 +1564,23 @@ void ViewController::reloadGamelistView(GamelistView* view, bool reloadTheme)
         mCurrentView->onShow();
 }
 
+void ViewController::reloadGamelistView(SystemData* system, bool reloadTheme)
+{
+    auto exists = mGamelistViews.find(system);
+    if (exists != mGamelistViews.cend()) {
+        reloadGamelistView(exists->second.get(), reloadTheme);
+        return;
+    }
+
+    if (reloadTheme)
+        system->loadTheme(ThemeTriggers::TriggerType::NONE);
+    system->getIndex()->setKidModeFilters();
+    if (system->isCollection() && system->getName() == "collections") {
+        std::pair<unsigned int, unsigned int> gameCount {0, 0};
+        system->getRootFolder()->countGames(gameCount);
+    }
+}
+
 void ViewController::reloadAll()
 {
     if (mRenderer->getSDLWindow() == nullptr)
@@ -1539,10 +1599,10 @@ void ViewController::reloadAll()
     mGamelistViews.clear();
     mCurrentView = nullptr;
 
-    // Load themes, create GamelistViews and reset filters.
-    for (auto it = cursorMap.cbegin(); it != cursorMap.cend(); ++it) {
-        it->first->loadTheme(ThemeTriggers::TriggerType::NONE);
-        it->first->getIndex()->resetFilters();
+    // Load themes and reset filters for all systems.
+    for (SystemData* system : SystemData::sSystemVector) {
+        system->loadTheme(ThemeTriggers::TriggerType::NONE);
+        system->getIndex()->resetFilters();
     }
 
     ThemeData::setThemeTransitions();
