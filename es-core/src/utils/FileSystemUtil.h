@@ -49,6 +49,7 @@ namespace Utils
                                     const std::string& base = getCWDPath());
         std::string getParent(const std::string& path);
         std::string getFileName(const std::string& path);
+        std::string stripExtension(const std::string& path);
         std::string getStem(const std::string& path);
         std::string getExtension(const std::string& path);
         long getFileSize(const std::filesystem::path& path);
@@ -56,12 +57,18 @@ namespace Utils
         std::string resolveRelativePath(const std::string& path,
                                         const std::string& relativeTo,
                                         const bool allowHome);
+        std::string resolveRelativePathKnownDirectory(const std::string& path,
+                                                      const std::string& relativeToDirectory,
+                                                      const bool allowHome);
         std::string createRelativePath(const std::string& path,
                                        const std::string& relativeTo,
                                        const bool allowHome);
         std::string removeCommonPath(const std::string& path,
                                      const std::string& commonArg,
                                      bool& contains);
+        std::string removeCommonPathKnownDirectory(const std::string& path,
+                                                   const std::string& commonDirectory,
+                                                   bool& contains);
         std::string resolveSymlink(const std::string& path);
         bool copyFile(const std::string& sourcePath,
                       const std::string& destinationPath,
@@ -82,6 +89,7 @@ namespace Utils
         bool isDirectory(const std::string& path);
         bool isSymlink(const std::string& path);
         bool isHidden(const std::string& path);
+        bool hasDotFileName(const std::string& path);
 
     } // namespace FileSystem
 

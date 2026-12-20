@@ -610,7 +610,7 @@ namespace Utils
             return genericPath;
         }
 
-        std::string getStem(const std::string& path)
+        std::string stripExtension(const std::string& path)
         {
             std::string fileName {getFileName(path)};
             size_t offset {std::string::npos};
@@ -619,13 +619,25 @@ namespace Utils
             if (fileName == ".")
                 return fileName;
 
-            if (!Utils::FileSystem::isDirectory(path)) {
-                // Find last '.' and erase the extension.
-                if ((offset = fileName.find_last_of('.')) != std::string::npos)
-                    return fileName.erase(offset);
-            }
+            // Find last '.' and erase the extension.
+            if ((offset = fileName.find_last_of('.')) != std::string::npos)
+                return fileName.erase(offset);
 
             // No '.' found, filename has no extension.
+            return fileName;
+        }
+
+        std::string getStem(const std::string& path)
+        {
+            const std::string fileName {getFileName(path)};
+
+            // Empty fileName.
+            if (fileName == ".")
+                return fileName;
+
+            if (!Utils::FileSystem::isDirectory(path))
+                return stripExtension(fileName);
+
             return fileName;
         }
 
@@ -676,28 +688,37 @@ namespace Utils
 #endif
         }
 
-        std::string resolveRelativePath(const std::string& path,
-                                        const std::string& relativeTo,
-                                        const bool allowHome)
+        std::string resolveRelativePathKnownDirectory(const std::string& path,
+                                                      const std::string& relativeToDirectory,
+                                                      const bool allowHome)
         {
-            const std::string& genericPath {getGenericPath(path)};
-            const std::string& relativeToVar {isDirectory(relativeTo) ? getGenericPath(relativeTo) :
-                                                                        getParent(relativeTo)};
+            const std::string genericPath {getGenericPath(path)};
+            const std::string baseDir {getGenericPath(relativeToDirectory)};
 
             // Nothing to resolve.
             if (!genericPath.length())
                 return genericPath;
 
-            // Replace '.' with relativeToVar.
-            if ((genericPath[0] == '.') && (genericPath[1] == '/'))
-                return (relativeToVar + &(genericPath[1]));
+            // Replace '.' with baseDir.
+            if (genericPath.length() > 1 && genericPath[0] == '.' && genericPath[1] == '/')
+                return (baseDir == "/" ? genericPath.substr(1) : baseDir + &(genericPath[1]));
 
             // Replace '~' with homePath.
-            if (allowHome && (genericPath[0] == '~') && (genericPath[1] == '/'))
+            if (allowHome && genericPath.length() > 1 && genericPath[0] == '~' &&
+                genericPath[1] == '/')
                 return (getHomePath() + &(genericPath[1]));
 
             // Nothing to resolve.
             return genericPath;
+        }
+
+        std::string resolveRelativePath(const std::string& path,
+                                        const std::string& relativeTo,
+                                        const bool allowHome)
+        {
+            const std::string& relativeToVar {isDirectory(relativeTo) ? getGenericPath(relativeTo) :
+                                                                        getParent(relativeTo)};
+            return resolveRelativePathKnownDirectory(path, relativeToVar, allowHome);
         }
 
         std::string createRelativePath(const std::string& path,
@@ -717,6 +738,26 @@ namespace Utils
                     return ("~/" + relativePath);
             }
             return relativePath;
+        }
+
+        std::string removeCommonPathKnownDirectory(const std::string& path,
+                                                   const std::string& commonDirectory,
+                                                   bool& contains)
+        {
+            const std::string genericPath {getGenericPath(path)};
+            const std::string common {getGenericPath(commonDirectory)};
+
+            if (genericPath.find(common) == 0 &&
+                (genericPath.length() == common.length() || common == "/" ||
+                 genericPath[common.length()] == '/')) {
+                contains = true;
+                if (genericPath.length() == common.length())
+                    return "";
+                return genericPath.substr(common == "/" ? 1 : common.length() + 1);
+            }
+
+            contains = false;
+            return genericPath;
         }
 
         std::string removeCommonPath(const std::string& path,
@@ -1085,10 +1126,13 @@ namespace Utils
 
             // Filenames starting with . are hidden in Linux, but
             // we do this check for windows as well.
-            if (getFileName(genericPath)[0] == '.')
-                return true;
+            return hasDotFileName(genericPath);
+        }
 
-            return false;
+        bool hasDotFileName(const std::string& path)
+        {
+            const std::string fileName {getFileName(path)};
+            return (!fileName.empty() && fileName[0] == '.');
         }
 
     } // namespace FileSystem

@@ -51,6 +51,7 @@ option(CLANG_TIDY "Set to ON to build using the clang-tidy static analyzer" OFF)
 option(ASAN "Set to ON to build with AddressSanitizer" OFF)
 option(TSAN "Set to ON to build with ThreadSanitizer" OFF)
 option(UBSAN "Set to ON to build with UndefinedBehaviorSanitizer" OFF)
+option(BUILD_TESTING "Set to ON to build automated unit tests" OFF)
 
 if(CLANG_TIDY)
     find_program(CLANG_TIDY_BINARY NAMES clang-tidy)
@@ -717,3 +718,8 @@ add_dependencies(es-core rlottie)
 
 # Set lottie2gif to not be built.
 set_target_properties(lottie2gif PROPERTIES EXCLUDE_FROM_ALL 1 EXCLUDE_FROM_DEFAULT_BUILD 1)
+
+if(BUILD_TESTING)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
