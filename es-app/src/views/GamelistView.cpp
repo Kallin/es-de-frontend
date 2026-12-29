@@ -12,6 +12,7 @@
 #include "Scripting.h"
 #include "UIModeController.h"
 #include "animations/LambdaAnimation.h"
+#include "resources/TextureResource.h"
 #include "utils/LocalizationUtil.h"
 
 #define FADE_IN_START_OPACITY 0.5f
@@ -843,6 +844,58 @@ void GamelistView::updateView(const CursorState& state)
                     video->setDefaultVideo();
 
                 video->startVideoPlayer();
+            }
+
+            if (file->getParent() != nullptr) {
+                const std::vector<FileData*>& siblings {
+                    file->getParent()->getChildrenListToDisplay()};
+                auto curIt = std::find(siblings.cbegin(), siblings.cend(), file);
+                if (curIt != siblings.cend()) {
+                    const int curIdx {
+                        static_cast<int>(std::distance(siblings.cbegin(), curIt))};
+                    const int totalSiblings {static_cast<int>(siblings.size())};
+                    auto prefetchForEntry = [this](FileData* neighbor) {
+                        auto prefetchCompTypes = [neighbor](GuiComponent* comp) {
+                            for (const auto& imgType : comp->getThemeImageTypes()) {
+                                std::string p;
+                                if (imgType == "image")
+                                    p = neighbor->getImagePath();
+                                else if (imgType == "miximage")
+                                    p = neighbor->getMiximagePath();
+                                else if (imgType == "marquee")
+                                    p = neighbor->getMarqueePath();
+                                else if (imgType == "screenshot")
+                                    p = neighbor->getScreenshotPath();
+                                else if (imgType == "titlescreen")
+                                    p = neighbor->getTitleScreenPath();
+                                else if (imgType == "cover")
+                                    p = neighbor->getCoverPath();
+                                else if (imgType == "backcover")
+                                    p = neighbor->getBackCoverPath();
+                                else if (imgType == "3dbox")
+                                    p = neighbor->get3DBoxPath();
+                                else if (imgType == "physicalmedia")
+                                    p = neighbor->getPhysicalMediaPath();
+                                else if (imgType == "fanart")
+                                    p = neighbor->getFanArtPath();
+                                if (!p.empty()) {
+                                    TextureResource::prefetchAsync(p);
+                                    break;
+                                }
+                            }
+                        };
+                        for (auto& image : mImageComponents)
+                            prefetchCompTypes(image.get());
+                        for (auto& video : mVideoComponents)
+                            prefetchCompTypes(video.get());
+                    };
+                    for (int delta {6}; delta >= 1; --delta) {
+                        if (curIdx - delta >= 0)
+                            prefetchForEntry(siblings[curIdx - delta]);
+                        if (curIdx + delta < totalSiblings)
+                            prefetchForEntry(siblings[curIdx + delta]);
+                    }
+                }
             }
         }
 

@@ -11,6 +11,7 @@
 #include "ImageIO.h"
 #include "Log.h"
 #include "resources/ResourceManager.h"
+#include "resources/TextureResource.h"
 #include "utils/StringUtil.h"
 
 #include "lunasvg.h"
@@ -171,18 +172,50 @@ bool TextureData::initFromRGBA(const unsigned char* dataRGBA, size_t width, size
     return true;
 }
 
+bool TextureData::initFromOwnedRGBA(std::vector<unsigned char>&& dataRGBA,
+                                    size_t width,
+                                    size_t height)
+{
+    std::unique_lock<std::mutex> lock {mMutex};
+    if (!mDataRGBA.empty())
+        return true;
+
+    mSourceWidth = static_cast<float>(width);
+    mSourceHeight = static_cast<float>(height);
+    mScalable = false;
+    mDataRGBA = std::move(dataRGBA);
+    mWidth = static_cast<int>(width);
+    mHeight = static_cast<int>(height);
+    mHasRGBAData = true;
+
+    return true;
+}
+
 bool TextureData::load()
 {
     if (mInvalidSVGFile)
         return false;
+    if (isLoaded())
+        return true;
 
     bool retval {false};
 
     // Need to load. See if there is a file.
     if (!mPath.empty()) {
+        const bool isSvg {mPath.size() > 4 &&
+                          Utils::String::toLower(mPath.substr(mPath.size() - 4,
+                                                              std::string::npos)) == ".svg"};
+        if (!isSvg) {
+            size_t prefWidth {0};
+            size_t prefHeight {0};
+            std::vector<unsigned char> prefRGBA;
+            if (TextureResource::tryTakePrefetchedRGBA(mPath, prefWidth, prefHeight, prefRGBA))
+                return initFromOwnedRGBA(std::move(prefRGBA), prefWidth, prefHeight);
+        }
+
         const ResourceData& data = ResourceManager::getInstance().getFileData(mPath);
         // Is it an SVG?
-        if (Utils::String::toLower(mPath.substr(mPath.size() - 4, std::string::npos)) == ".svg") {
+        if (isSvg) {
             mScalable = true;
             std::string dataString;
             dataString.assign(std::string(reinterpret_cast<char*>(data.ptr.get()), data.length));

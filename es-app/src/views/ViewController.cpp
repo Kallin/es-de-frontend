@@ -33,6 +33,7 @@
 #include "guis/GuiMenu.h"
 #include "guis/GuiTextEditKeyboardPopup.h"
 #include "guis/GuiTextEditPopup.h"
+#include "resources/TextureResource.h"
 #include "utils/FileSystemUtil.h"
 #include "utils/LocalizationUtil.h"
 #include "views/GamelistView.h"
@@ -1511,6 +1512,9 @@ void ViewController::preload()
 
 void ViewController::reloadGamelistView(GamelistView* view, bool reloadTheme)
 {
+    FileData::clearMediaDirectoryCache();
+    TextureResource::clearCaches();
+
     for (auto it = mGamelistViews.cbegin(); it != mGamelistViews.cend(); ++it) {
         if (it->second.get() == view) {
             bool isCurrent {mCurrentView == it->second};
@@ -1566,6 +1570,9 @@ void ViewController::reloadGamelistView(GamelistView* view, bool reloadTheme)
 
 void ViewController::reloadGamelistView(SystemData* system, bool reloadTheme)
 {
+    FileData::clearMediaDirectoryCache();
+    TextureResource::clearCaches();
+
     auto exists = mGamelistViews.find(system);
     if (exists != mGamelistViews.cend()) {
         reloadGamelistView(exists->second.get(), reloadTheme);
@@ -1585,6 +1592,9 @@ void ViewController::reloadAll()
 {
     if (mRenderer->getSDLWindow() == nullptr)
         return;
+
+    FileData::clearMediaDirectoryCache();
+    TextureResource::clearCaches();
 
     cancelViewTransitions();
 

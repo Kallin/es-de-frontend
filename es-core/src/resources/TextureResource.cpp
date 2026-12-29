@@ -8,11 +8,249 @@
 
 #include "resources/TextureResource.h"
 
+#include "ImageIO.h"
 #include "utils/FileSystemUtil.h"
 #include "utils/StringUtil.h"
 
+#include <condition_variable>
+#include <deque>
+#include <list>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+
 #define DEBUG_RASTER_CACHING false
 #define DEBUG_SVG_CACHING false
+
+namespace
+{
+    std::mutex sPathCacheMutex;
+    std::unordered_map<std::string, std::string> sCanonicalParentCache;
+    std::unordered_set<std::string> sKnownValidFiles;
+
+    std::string resolveCanonicalPathCached(const std::string& path)
+    {
+        if (path.empty())
+            return "";
+        if (path.size() >= 2 && path[0] == ':' && path[1] == '/')
+            return path;
+
+        const std::string genericPath {Utils::FileSystem::getGenericPath(path)};
+        if (genericPath.find("/../") != std::string::npos ||
+            genericPath.find("/./") != std::string::npos)
+            return Utils::FileSystem::getCanonicalPath(genericPath);
+
+        const size_t slashPos {genericPath.find_last_of('/')};
+        if (slashPos == std::string::npos || slashPos == 0)
+            return Utils::FileSystem::getCanonicalPath(genericPath);
+
+        bool knownNonSymlinkFile {false};
+        const std::string parentDir {genericPath.substr(0, slashPos)};
+        std::string canonicalParent;
+        {
+            std::unique_lock<std::mutex> lock {sPathCacheMutex};
+            knownNonSymlinkFile = (sKnownValidFiles.find(genericPath) != sKnownValidFiles.cend());
+            auto it = sCanonicalParentCache.find(parentDir);
+            if (it != sCanonicalParentCache.cend())
+                canonicalParent = it->second;
+        }
+
+        if (canonicalParent.empty()) {
+            canonicalParent = Utils::FileSystem::getCanonicalPath(parentDir);
+            if (!canonicalParent.empty()) {
+                std::unique_lock<std::mutex> lock {sPathCacheMutex};
+                sCanonicalParentCache.emplace(parentDir, canonicalParent);
+            }
+        }
+
+        if (!canonicalParent.empty() && knownNonSymlinkFile)
+            return canonicalParent + genericPath.substr(slashPos);
+
+        if (!canonicalParent.empty() && !Utils::FileSystem::isSymlink(genericPath))
+            return canonicalParent + genericPath.substr(slashPos);
+
+        return Utils::FileSystem::getCanonicalPath(genericPath);
+    }
+
+    struct PrefetchedImage {
+        size_t width {0};
+        size_t height {0};
+        std::vector<unsigned char> rgba;
+    };
+
+    class TexturePrefetchPool
+    {
+    public:
+        static constexpr size_t MAX_QUEUE_SIZE {48};
+        static constexpr size_t MAX_READY_ITEMS {72};
+        static constexpr size_t MAX_READY_BYTES {96 * 1024 * 1024};
+
+        void ensureStarted()
+        {
+            if (mStarted || mStopping)
+                return;
+            mStarted = true;
+            for (size_t i {0}; i < 2; ++i)
+                mWorkers.emplace_back(&TexturePrefetchPool::workerLoop, this);
+        }
+
+        void enqueue(const std::string& canonicalPath)
+        {
+            if (canonicalPath.empty())
+                return;
+
+            std::unique_lock<std::mutex> lock {mMutex};
+            if (mStopping)
+                return;
+            ensureStarted();
+
+            if (mReadyMap.find(canonicalPath) != mReadyMap.cend() ||
+                mInFlight.find(canonicalPath) != mInFlight.cend())
+                return;
+
+            if (mQueuedSet.find(canonicalPath) != mQueuedSet.cend())
+                return;
+
+            while (mQueue.size() >= MAX_QUEUE_SIZE) {
+                const std::string dropped {mQueue.back()};
+                mQueue.pop_back();
+                mQueuedSet.erase(dropped);
+            }
+
+            mQueue.push_front(canonicalPath);
+            mQueuedSet.insert(canonicalPath);
+            mWorkCv.notify_one();
+        }
+
+        bool tryTake(const std::string& canonicalPath,
+                     size_t& width,
+                     size_t& height,
+                     std::vector<unsigned char>& outRGBA)
+        {
+            std::unique_lock<std::mutex> lock {mMutex};
+            while (!mStopping && mInFlight.find(canonicalPath) != mInFlight.cend())
+                mDoneCv.wait(lock);
+
+            auto it = mReadyMap.find(canonicalPath);
+            if (it == mReadyMap.cend())
+                return false;
+
+            width = it->second.first.width;
+            height = it->second.first.height;
+            outRGBA = std::move(it->second.first.rgba);
+            if (mReadyBytes >= outRGBA.size())
+                mReadyBytes -= outRGBA.size();
+            else
+                mReadyBytes = 0;
+
+            mReadyLru.erase(it->second.second);
+            mReadyMap.erase(it);
+            return !outRGBA.empty() && width > 0 && height > 0;
+        }
+
+        void clear()
+        {
+            std::unique_lock<std::mutex> lock {mMutex};
+            mQueue.clear();
+            mQueuedSet.clear();
+            mReadyLru.clear();
+            mReadyMap.clear();
+            mReadyBytes = 0;
+        }
+
+        void shutdown()
+        {
+            std::vector<std::thread> workers;
+            {
+                std::unique_lock<std::mutex> lock {mMutex};
+                mStopping = true;
+                mQueue.clear();
+                mQueuedSet.clear();
+                workers.swap(mWorkers);
+            }
+            mWorkCv.notify_all();
+            mDoneCv.notify_all();
+            for (std::thread& worker : workers) {
+                if (worker.joinable())
+                    worker.join();
+            }
+            clear();
+        }
+
+        ~TexturePrefetchPool() { shutdown(); }
+
+    private:
+        void workerLoop()
+        {
+            while (true) {
+                std::string targetPath;
+                {
+                    std::unique_lock<std::mutex> lock {mMutex};
+                    mWorkCv.wait(lock, [this] { return mStopping || !mQueue.empty(); });
+                    if (mStopping)
+                        return;
+                    targetPath = std::move(mQueue.front());
+                    mQueue.pop_front();
+                    mQueuedSet.erase(targetPath);
+                    mInFlight.insert(targetPath);
+                }
+
+                PrefetchedImage decoded;
+                const ResourceData fileData {
+                    ResourceManager::getInstance().getFileData(targetPath)};
+                if (fileData.ptr != nullptr && fileData.length > 0) {
+                    decoded.rgba = ImageIO::loadFromMemoryRGBA32(
+                        fileData.ptr.get(), fileData.length, decoded.width, decoded.height);
+                }
+
+                {
+                    std::unique_lock<std::mutex> lock {mMutex};
+                    mInFlight.erase(targetPath);
+                    if (!mStopping && !decoded.rgba.empty() && decoded.width > 0 &&
+                        decoded.height > 0 && mReadyMap.find(targetPath) == mReadyMap.cend()) {
+                        const size_t imgBytes {decoded.rgba.size()};
+                        while (!mReadyLru.empty() && (mReadyMap.size() >= MAX_READY_ITEMS ||
+                                                      (mReadyBytes + imgBytes > MAX_READY_BYTES))) {
+                            const std::string& oldestKey {mReadyLru.back()};
+                            auto oldIt = mReadyMap.find(oldestKey);
+                            if (oldIt != mReadyMap.cend()) {
+                                const size_t oldBytes {oldIt->second.first.rgba.size()};
+                                mReadyBytes =
+                                    (mReadyBytes >= oldBytes) ? (mReadyBytes - oldBytes) : 0;
+                                mReadyMap.erase(oldIt);
+                            }
+                            mReadyLru.pop_back();
+                        }
+                        mReadyLru.push_front(targetPath);
+                        mReadyBytes += imgBytes;
+                        mReadyMap.emplace(targetPath,
+                                          std::make_pair(std::move(decoded), mReadyLru.begin()));
+                    }
+                }
+                mDoneCv.notify_all();
+            }
+        }
+
+        std::mutex mMutex;
+        std::condition_variable mWorkCv;
+        std::condition_variable mDoneCv;
+        std::deque<std::string> mQueue;
+        std::unordered_set<std::string> mQueuedSet;
+        std::unordered_set<std::string> mInFlight;
+        std::list<std::string> mReadyLru;
+        std::unordered_map<std::string,
+                           std::pair<PrefetchedImage, std::list<std::string>::iterator>>
+            mReadyMap;
+        std::vector<std::thread> mWorkers;
+        size_t mReadyBytes {0};
+        bool mStarted {false};
+        bool mStopping {false};
+    };
+
+    TexturePrefetchPool sPrefetchPool;
+
+} // namespace
 
 TextureResource::TextureResource(const std::string& path,
                                  float tileWidth,
@@ -104,7 +342,12 @@ void TextureResource::initFromMemory(const char* data, size_t length)
 
 void TextureResource::manualUnload(const std::string& path, bool tile)
 {
-    const std::string canonicalPath {Utils::FileSystem::getCanonicalPath(path)};
+    const std::string canonicalPath {resolveCanonicalPathCached(path)};
+    {
+        std::unique_lock<std::mutex> lock {sPathCacheMutex};
+        sKnownValidFiles.erase(Utils::FileSystem::getGenericPath(path));
+        sKnownValidFiles.erase(canonicalPath);
+    }
 
     // TODO: We always attempt to unload both the linear and nearest interpolation entries.
     // Rewrite this to only unload the requested image.
@@ -116,6 +359,77 @@ void TextureResource::manualUnload(const std::string& path, bool tile)
             ++it;
         }
     }
+}
+
+void TextureResource::manualUnloadAll()
+{
+    sTextureMap.clear();
+    clearCaches();
+}
+
+void TextureResource::clearCaches()
+{
+    {
+        std::unique_lock<std::mutex> lock {sPathCacheMutex};
+        sCanonicalParentCache.clear();
+        sKnownValidFiles.clear();
+    }
+    sPrefetchPool.clear();
+}
+
+void TextureResource::markKnownValidFile(const std::string& path)
+{
+    if (path.empty())
+        return;
+    const std::string genericPath {Utils::FileSystem::getGenericPath(path)};
+    std::unique_lock<std::mutex> lock {sPathCacheMutex};
+    sKnownValidFiles.insert(genericPath);
+}
+
+bool TextureResource::hasKnownValidFile(const std::string& path)
+{
+    if (path.empty())
+        return false;
+    const std::string genericPath {Utils::FileSystem::getGenericPath(path)};
+    std::unique_lock<std::mutex> lock {sPathCacheMutex};
+    return sKnownValidFiles.find(genericPath) != sKnownValidFiles.cend();
+}
+
+void TextureResource::prefetchAsync(const std::string& path)
+{
+    if (path.empty() || (path.size() >= 2 && path[0] == ':' && path[1] == '/'))
+        return;
+    if (path.size() > 4 &&
+        Utils::String::toLower(path.substr(path.size() - 4, std::string::npos)) == ".svg")
+        return;
+
+    const std::string canonicalPath {resolveCanonicalPathCached(path)};
+    if (canonicalPath.empty())
+        return;
+
+    const TextureKeyType lowerKey {canonicalPath, false, false, false, false, 0, 0};
+    auto mapIt = sTextureMap.lower_bound(lowerKey);
+    while (mapIt != sTextureMap.cend() && std::get<0>(mapIt->first) == canonicalPath) {
+        if (!mapIt->second.expired())
+            return;
+        ++mapIt;
+    }
+
+    sPrefetchPool.enqueue(canonicalPath);
+}
+
+bool TextureResource::tryTakePrefetchedRGBA(const std::string& canonicalPath,
+                                            size_t& width,
+                                            size_t& height,
+                                            std::vector<unsigned char>& outRGBA)
+{
+    return sPrefetchPool.tryTake(canonicalPath, width, height, outRGBA);
+}
+
+void TextureResource::setExit()
+{
+    sPrefetchPool.shutdown();
+    sTextureDataManager.setExit();
 }
 
 std::vector<unsigned char> TextureResource::getRawRGBAData()
@@ -168,7 +482,7 @@ std::shared_ptr<TextureResource> TextureResource::get(const std::string& path,
                                                       float tileWidth,
                                                       float tileHeight)
 {
-    const std::string canonicalPath {Utils::FileSystem::getCanonicalPath(path)};
+    const std::string canonicalPath {resolveCanonicalPathCached(path)};
     if (canonicalPath.empty()) {
         std::shared_ptr<TextureResource> tex(new TextureResource(
             "", tileWidth, tileHeight, tile, false, linearMagnify, mipmapping, false));

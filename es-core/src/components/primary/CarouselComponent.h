@@ -14,6 +14,7 @@
 #include "components/IList.h"
 #include "components/primary/PrimaryComponent.h"
 #include "resources/Font.h"
+#include "resources/TextureResource.h"
 
 struct CarouselEntry {
     std::shared_ptr<GuiComponent> item;
@@ -581,6 +582,57 @@ template <typename T> void CarouselComponent<T>::onDemandTextureLoad()
                 auto theme = game->getSystem()->getTheme();
                 updateEntry(entry, theme);
             }
+        }
+
+        // Prefetch neighboring off-screen carousel items on background worker threads.
+        auto resolveGameMedia = [this](FileData* game) -> std::string {
+            std::string mediaPath;
+            for (const auto& imageType : mImageTypes) {
+                if (imageType == "marquee")
+                    mediaPath = game->getMarqueePath();
+                else if (imageType == "cover")
+                    mediaPath = game->getCoverPath();
+                else if (imageType == "backcover")
+                    mediaPath = game->getBackCoverPath();
+                else if (imageType == "3dbox")
+                    mediaPath = game->get3DBoxPath();
+                else if (imageType == "physicalmedia")
+                    mediaPath = game->getPhysicalMediaPath();
+                else if (imageType == "screenshot")
+                    mediaPath = game->getScreenshotPath();
+                else if (imageType == "titlescreen")
+                    mediaPath = game->getTitleScreenPath();
+                else if (imageType == "miximage")
+                    mediaPath = game->getMiximagePath();
+                else if (imageType == "fanart")
+                    mediaPath = game->getFanArtPath();
+                else if (imageType == "none")
+                    break;
+                if (!mediaPath.empty())
+                    break;
+            }
+            return mediaPath;
+        };
+
+        const int visStart {center - itemInclusion - itemInclusionBefore};
+        const int visEnd {center + itemInclusion + itemInclusionAfter};
+        const int prefetchMargin {std::min(10, numEntries)};
+        for (int delta {prefetchMargin}; delta >= 1; --delta) {
+            int beforeIdx {visStart - delta};
+            while (beforeIdx < 0)
+                beforeIdx += numEntries;
+            while (beforeIdx >= numEntries)
+                beforeIdx -= numEntries;
+            if (mEntries.at(beforeIdx).data.imagePath.empty())
+                TextureResource::prefetchAsync(resolveGameMedia(mEntries.at(beforeIdx).object));
+
+            int afterIdx {visEnd - 1 + delta};
+            while (afterIdx < 0)
+                afterIdx += numEntries;
+            while (afterIdx >= numEntries)
+                afterIdx -= numEntries;
+            if (mEntries.at(afterIdx).data.imagePath.empty())
+                TextureResource::prefetchAsync(resolveGameMedia(mEntries.at(afterIdx).object));
         }
     }
 }

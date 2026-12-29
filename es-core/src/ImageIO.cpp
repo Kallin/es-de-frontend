@@ -11,6 +11,7 @@
 #include "Log.h"
 
 #include <FreeImage.h>
+#include <mutex>
 #include <string.h>
 
 std::vector<unsigned char> ImageIO::loadFromMemoryRGBA32(const unsigned char* data,
@@ -18,6 +19,9 @@ std::vector<unsigned char> ImageIO::loadFromMemoryRGBA32(const unsigned char* da
                                                          size_t& width,
                                                          size_t& height)
 {
+    static std::mutex sFreeImageMutex;
+    std::unique_lock<std::mutex> lock {sFreeImageMutex};
+
     std::vector<unsigned char> rawData;
     width = 0;
     height = 0;

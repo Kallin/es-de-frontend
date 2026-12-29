@@ -39,7 +39,15 @@ public:
     void initFromPixels(const unsigned char* dataRGBA, size_t width, size_t height);
     virtual void initFromMemory(const char* data, size_t length);
     static void manualUnload(const std::string& path, bool tile);
-    static void manualUnloadAll() { sTextureMap.clear(); }
+    static void manualUnloadAll();
+    static void clearCaches();
+    static void markKnownValidFile(const std::string& path);
+    static bool hasKnownValidFile(const std::string& path);
+    static void prefetchAsync(const std::string& path);
+    static bool tryTakePrefetchedRGBA(const std::string& canonicalPath,
+                                      size_t& width,
+                                      size_t& height,
+                                      std::vector<unsigned char>& outRGBA);
 
     // Returns the raw pixel values.
     std::vector<unsigned char> getRawRGBAData();
@@ -80,7 +88,7 @@ public:
     // Returns the number of bytes that would be used if all textures were in memory.
     static size_t getTotalTextureSize();
 
-    static void setExit() { sTextureDataManager.setExit(); }
+    static void setExit();
 
 protected:
     TextureResource(const std::string& path,

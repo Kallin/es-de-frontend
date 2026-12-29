@@ -17,6 +17,7 @@
 #include "FileFilterIndex.h"
 #include "UIModeController.h"
 #include "guis/GuiGamelistOptions.h"
+#include "resources/TextureResource.h"
 #include "utils/LocalizationUtil.h"
 #include "views/ViewController.h"
 
@@ -654,6 +655,7 @@ void GamelistBase::removeMedia(FileData* game)
     // the directory too. Remove any empty parent directories as well.
     auto removeEmptyDirFunc = [](std::string systemMediaDir, std::string mediaType,
                                  std::string path) {
+        FileData::clearMediaDirectoryCache();
         std::string parentPath {Utils::FileSystem::getParent(path)};
         while (parentPath != systemMediaDir + "/" + mediaType) {
             if (Utils::FileSystem::getDirContent(parentPath).size() == 0) {
@@ -753,7 +755,11 @@ void GamelistBase::removeMedia(FileData* game)
         if (!Utils::FileSystem::removeFile(path))
             break;
         removeEmptyDirFunc(systemMediaDir, mediaType, path);
+        FileData::clearMediaDirectoryCache();
     }
+
+    FileData::clearMediaDirectoryCache();
+    TextureResource::clearCaches();
 }
 
 void GamelistBase::populateList(const std::vector<FileData*>& files, FileData* firstEntry)

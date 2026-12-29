@@ -11,6 +11,7 @@
 
 #include "components/IList.h"
 #include "components/primary/PrimaryComponent.h"
+#include "resources/TextureResource.h"
 
 struct GridEntry {
     std::shared_ptr<GuiComponent> item;
@@ -523,6 +524,58 @@ template <typename T> void GridComponent<T>::onDemandTextureLoad()
                 auto theme = game->getSystem()->getTheme();
                 updateEntry(entry, theme);
             }
+        }
+
+        // Prefetch off-screen rows asynchronously into RAM so scrolling never stalls on SMB/disk.
+        auto resolveGameMedia = [this](FileData* game) -> std::string {
+            std::string mediaPath;
+            for (const auto& imageType : mImageTypes) {
+                if (imageType == "marquee")
+                    mediaPath = game->getMarqueePath();
+                else if (imageType == "cover")
+                    mediaPath = game->getCoverPath();
+                else if (imageType == "backcover")
+                    mediaPath = game->getBackCoverPath();
+                else if (imageType == "3dbox")
+                    mediaPath = game->get3DBoxPath();
+                else if (imageType == "physicalmedia")
+                    mediaPath = game->getPhysicalMediaPath();
+                else if (imageType == "screenshot")
+                    mediaPath = game->getScreenshotPath();
+                else if (imageType == "titlescreen")
+                    mediaPath = game->getTitleScreenPath();
+                else if (imageType == "miximage")
+                    mediaPath = game->getMiximagePath();
+                else if (imageType == "fanart")
+                    mediaPath = game->getFanArtPath();
+                else if (imageType == "none")
+                    break;
+                if (!mediaPath.empty())
+                    break;
+            }
+            return mediaPath;
+        };
+
+        const int prefetchAhead {std::min(numEntries, mColumns * 4)};
+        const int prefetchBehind {std::min(numEntries, mColumns * 2)};
+        const int visibleEnd {startPos + loadedItems};
+
+        for (int offset {1}; offset <= prefetchBehind; ++offset) {
+            const int idx {startPos - offset};
+            if (idx < 0)
+                break;
+            auto& entry = mEntries.at(idx);
+            if (entry.data.imagePath.empty())
+                TextureResource::prefetchAsync(resolveGameMedia(entry.object));
+        }
+
+        for (int offset {prefetchAhead - 1}; offset >= 0; --offset) {
+            const int idx {visibleEnd + offset};
+            if (idx >= numEntries)
+                continue;
+            auto& entry = mEntries.at(idx);
+            if (entry.data.imagePath.empty())
+                TextureResource::prefetchAsync(resolveGameMedia(entry.object));
         }
     }
 }

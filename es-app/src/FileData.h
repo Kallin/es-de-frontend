@@ -86,6 +86,7 @@ public:
     const bool getHasFoldersFlag() const { return mHasFolders; }
     static const std::string getROMDirectory();
     static const std::string getMediaDirectory();
+    static void clearMediaDirectoryCache();
     const std::string getMediafilePath(const std::string& subdirectory) const;
     const std::string getImagePath() const;
     const std::string get3DBoxPath() const;
